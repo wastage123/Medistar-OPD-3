@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0F6E56">
+<title>Medistar Hospital OPD</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #F0FBF7; color: #111827; }
+#root { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; background: white; }
+input, textarea, select, button { font-family: inherit; font-size: 16px; }
+button { cursor: pointer; border: none; border-radius: 8px; padding: 12px 16px; font-weight: 600; transition: all 0.2s; }
+button:active { transform: scale(0.98); }
+.header { background: #0F6E56; color: white; padding: 16px; text-align: center; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+.content { flex: 1; overflow-y: auto; padding: 16px; }
+.card { background: white; border: 1px solid #D1FAE5; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+.btn-primary { background: #0F6E56; color: white; width: 100%; margin-bottom: 8px; }
+.btn-primary:hover { background: #085041; }
+.btn-secondary { background: #E1F5EE; color: #0F6E56; border: 2px solid #0F6E56; width: 100%; margin-bottom: 8px; }
+.input-field { margin-bottom: 12px; }
+.input-field label { display: block; font-size: 12px; font-weight: 700; color: #6B7280; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.05em; }
+.input-field input, .input-field textarea, .input-field select { width: 100%; padding: 10px 12px; border: 1.5px solid #E5E7EB; border-radius: 8px; font-size: 14px; }
+.input-field textarea { resize: none; min-height: 80px; }
+.error { color: #DC2626; font-size: 12px; margin-top: 4px; }
+.success { background: #ECFDF5; border: 1px solid #6EE7B7; color: #047857; padding: 12px; border-radius: 8px; margin-bottom: 12px; }
+.warning { background: #FEF3C7; border: 1px solid #FCD34D; color: #92400E; padding: 12px; border-radius: 8px; margin-bottom: 12px; }
+.reminder-item { background: #F3F4F6; border-left: 4px solid #0F6E56; padding: 12px; margin-bottom: 8px; border-radius: 6px; }
+.reminder-item.sent { opacity: 0.6; background: #F0FBF7; }
+.hidden { display: none; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+const C = {
+  primary: "#0F6E56",
+  primaryLight: "#E1F5EE",
+  bg: "#F0FBF7",
+  white: "#FFFFFF",
+  text: "#111827",
+  muted: "#6B7280",
+  red: "#DC2626"
+};
+
+let app = {
+  portal: "landing", // landing, patient, admin, nursing
+  step: 0,
+  patientLogin: { phone: "", pin: "" },
+  adminLogin: { password: "" },
+  nursingLogin: { pin: "" },
+  form: {
+    name: "", phone: "", city: "", address: "",
+    complaint: "", duration: "", meds: "", allergies: "", notes: "", images: []
+  },
+  currentPatient: null,
+  selectedPatient: null
+};
+
+function log(...args) { console.log("🏥 MEDISTAR:", ...args); }
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => {
+    if (k === "style" && typeof v === "object") Object.assign(e.style, v);
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "className") e.className = v;
+    else e[k] = v;
+  });
+  children.flat().forEach(c => {
+    if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  });
+  return e;
+}
+
+function saveData(key, data) {
+  localStorage.setItem(key, JSON.stringify(data));
+  log("Saved:", key);
+}
+
+function getData(key, defaultVal = null) {
+  const data = localStorage.getItem(key);
+  return data ? JSON.parse(data) : defaultVal;
+}
+
+function generatePin() {
+  return Math.floor(1000 + Math.random() * 9000).toString();
+}
+
+function getPatients() {
+  return getData("patients", []);
+}
+
+function getPrescriptions() {
+  return getData("prescriptions", []);
+}
+
+function getFollowups() {
+  return getData("followups", []);
+}
+
+function savePatient(patient) {
+  const patients = getPatients();
+  const idx = patients.findIndex(p => p.phone === patient.phone);
+  if (idx >= 0) patients[idx] = patient;
+  else patients.push(patient);
+  saveData("patients", patients);
+}
+
+function saveFollowup(followup) {
+  const followups = getFollowups();
+  const idx = followups.findIndex(f => f.id === followup.id);
+  if (idx >= 0) followups[idx] = followup;
+  else followups.push(followup);
+  saveData("followups", followups);
+}
+
+// ========== LANDING PAGE ==========
+function renderLanding() {
+  const landing = el("div", { style: { flex: 1, display: "flex", flexDirection: "column", padding: "20px", justifyContent: "center" } },
+    el("div", { style: { textAlign: "center", marginBottom: "30px" } },
+      el("div", { style: { fontSize: "56px", marginBottom: "12px" } }, "🏥"),
+      el("h1", { style: { fontSize: "24px", fontWeight: "800", marginBottom: "8px" } }, "Medistar Hospital"),
+      el("p", { style: { fontSize: "14px", color: C.muted, marginBottom: "30px" } }, "OPD Management System")
+    ),
+    el("button", { className: "btn-primary", onclick: () => { app.portal = "patient"; render(); } }, "👤 Patient Portal"),
+    el("button", { className: "btn-primary", style: { marginBottom: "8px" }, onclick: () => { app.portal = "admin"; app.step = 0; render(); } }, "🏥 Doctor / Admin"),
+    el("button", { className: "btn-primary", style: { marginBottom: "8px" }, onclick: () => { app.portal = "nursing"; app.step = 0; render(); } }, "👩‍⚕️ Nursing Staff")
+  );
+  return landing;
+}
+
+// ========== PATIENT PORTAL ==========
+function renderPatientPortal() {
+  const container = el("div", { style: { flex: 1, display: "flex", flexDirection: "column" } });
+
+  if (!app.currentPatient) {
+    // Patient Login / Registration Choice
+    const login = el("div", { className: "content", style: { display: "flex", flexDirection: "column", justifyContent: "center" } });
+    
+    // Check if showing login or registration choice
+    if (app.step === 0) {
+      // Choice screen
+      login.append(
+        el("div", { style: { fontSize: "40px", textAlign: "center", marginBottom: "20px" } }, "👤"),
+        el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "10px" } }, "Patient Portal"),
+        el("p", { style: { fontSize: "12px", color: C.muted, marginBottom: "20px" } }, "Are you a new patient or returning?"),
+        el("button", { className: "btn-primary", onclick: () => { app.step = 2; render(); } }, "📝 New Patient - Register"),
+        el("button", { className: "btn-primary", style: { marginBottom: "8px" }, onclick: () => { app.step = 1; render(); } }, "🔑 Returning - Login"),
+        el("button", { className: "btn-secondary", onclick: () => { app.portal = "landing"; app.step = 0; render(); } }, "← Back")
+      );
+    } else if (app.step === 1) {
+      // Login screen
+      const phoneI = el("input", { type: "tel", placeholder: "10-digit phone number", inputMode: "numeric", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const pinI = el("input", { type: "password", placeholder: "Enter your 4-digit PIN", maxLength: "4", inputMode: "numeric", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const errDiv = el("div", { className: "error" });
+
+      const loginBtn = el("button", { className: "btn-primary", onclick: () => {
+        const phone = phoneI.value.replace(/\D/g, "");
+        const pin = pinI.value;
+        
+        if (phone.length !== 10 || pin.length !== 4) {
+          errDiv.textContent = "Invalid phone or PIN";
+          return;
+        }
+
+        const patient = getPatients().find(p => p.phone === phone && p.pin === pin);
+        if (patient) {
+          app.currentPatient = patient;
+          render();
+        } else {
+          errDiv.textContent = "Phone or PIN incorrect";
+        }
+      } }, "Login");
+
+      login.append(
+        el("div", { style: { fontSize: "40px", textAlign: "center", marginBottom: "20px" } }, "🔑"),
+        el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "20px" } }, "Patient Login"),
+        el("p", { style: { fontSize: "12px", color: C.muted, marginBottom: "16px" } }, "Use your phone number and PIN provided at registration"),
+        phoneI, pinI, errDiv, loginBtn,
+        el("button", { className: "btn-secondary", onclick: () => { app.step = 0; render(); } }, "← Back")
+      );
+    } else if (app.step === 2) {
+      // Registration screen
+      let regStep = 1;
+
+      function renderRegStep() {
+        login.innerHTML = "";
+
+        if (regStep === 1) {
+          const nameI = el("input", { type: "text", placeholder: "Full Name", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+          const phoneI = el("input", { type: "tel", placeholder: "10-digit phone number", inputMode: "numeric", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+          const cityI = el("input", { type: "text", placeholder: "City", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+          const addressI = el("textarea", { placeholder: "Full Address", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "80px", fontFamily: "inherit", fontSize: "14px" } });
+          const errDiv = el("div", { className: "error" });
+
+          login.append(
+            el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "16px" } }, "Step 1/2: Personal Details"),
+            el("div", { className: "input-field" }, el("label", {}, "Full Name"), nameI),
+            el("div", { className: "input-field" }, el("label", {}, "Phone Number"), phoneI),
+            el("div", { className: "input-field" }, el("label", {}, "City"), cityI),
+            el("div", { className: "input-field" }, el("label", {}, "Address"), addressI),
+            errDiv,
+            el("button", { className: "btn-primary", onclick: () => {
+              if (!nameI.value || !phoneI.value || !cityI.value || !addressI.value) {
+                errDiv.textContent = "Please fill all fields";
+                return;
+              }
+              const phone = phoneI.value.replace(/\D/g, "");
+              if (phone.length !== 10) {
+                errDiv.textContent = "Please enter valid 10-digit phone number";
+                return;
+              }
+              app.form.name = nameI.value;
+              app.form.phone = phone;
+              app.form.city = cityI.value;
+              app.form.address = addressI.value;
+              regStep = 2;
+              renderRegStep();
+            } }, "Next →"),
+            el("button", { className: "btn-secondary", onclick: () => { regStep = 1; app.step = 0; render(); } }, "← Cancel")
+          );
+        } else {
+          const complaintI = el("textarea", { placeholder: "What is your main complaint?", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "80px", fontFamily: "inherit", fontSize: "14px" } });
+          const durationI = el("input", { type: "text", placeholder: "Since when? (e.g., 3 days, 1 week)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+          const medsI = el("textarea", { placeholder: "Current medicines (if any)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "60px", fontFamily: "inherit", fontSize: "14px" } });
+          const allergiesI = el("input", { type: "text", placeholder: "Allergies (if any)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+          const notesI = el("textarea", { placeholder: "Any additional notes", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "60px", fontFamily: "inherit", fontSize: "14px" } });
+          const fileInput = el("input", { type: "file", accept: "image/*", multiple: true, style: { display: "none" } });
+
+          let selectedFiles = [];
+          fileInput.onchange = (e) => {
+            selectedFiles = Array.from(e.target.files);
+            uploadBtn.textContent = "📸 " + selectedFiles.length + " image(s) selected";
+          };
+
+          const uploadBtn = el("button", { className: "btn-primary", onclick: () => fileInput.click(), style: { width: "100%" } }, "📸 Upload Images (Optional)");
+
+          const errDiv = el("div", { className: "error" });
+
+          login.append(
+            el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "16px" } }, "Step 2/2: Medical History"),
+            el("div", { className: "input-field" }, el("label", {}, "Chief Complaint *"), complaintI),
+            el("div", { className: "input-field" }, el("label", {}, "Duration"), durationI),
+            el("div", { className: "input-field" }, el("label", {}, "Current Medicines"), medsI),
+            el("div", { className: "input-field" }, el("label", {}, "Allergies"), allergiesI),
+            el("div", { className: "input-field" }, el("label", {}, "Additional Notes"), notesI),
+            uploadBtn, fileInput, errDiv,
+            el("button", { className: "btn-primary", onclick: async () => {
+              if (!complaintI.value) {
+                errDiv.textContent = "Please enter your chief complaint";
+                return;
+              }
+
+              app.form.complaint = complaintI.value;
+              app.form.duration = durationI.value;
+              app.form.meds = medsI.value;
+              app.form.allergies = allergiesI.value;
+              app.form.notes = notesI.value;
+              app.form.images = [];
+
+              // Convert files to base64
+              for (let f of selectedFiles) {
+                const reader = new FileReader();
+                await new Promise(r => {
+                  reader.onload = (e) => {
+                    app.form.images.push(e.target.result);
+                    r();
+                  };
+                  reader.readAsDataURL(f);
+                });
+              }
+
+              // Save patient
+              const pin = generatePin();
+              const patient = { ...app.form, pin, timestamp: new Date().toISOString() };
+              savePatient(patient);
+
+              log("✅ Patient registered with PIN:", pin);
+
+              // Show success
+              const successDiv = el("div", { className: "success", style: { marginBottom: "20px", padding: "16px", fontSize: "14px", lineHeight: "1.8" } },
+                el("p", { style: { fontWeight: "700", marginBottom: "8px" } }, "✅ Registration Successful!"),
+                el("p", {}, "Your PIN: "),
+                el("p", { style: { fontSize: "24px", fontWeight: "800", color: C.primary, fontFamily: "monospace", marginTop: "8px" } }, pin),
+                el("p", { style: { fontSize: "12px", color: C.muted, marginTop: "12px" } }, "🔒 Save this PIN. You'll need it to login next time.")
+              );
+
+              login.innerHTML = "";
+              login.append(
+                successDiv,
+                el("button", { className: "btn-primary", onclick: () => {
+                  app.currentPatient = patient;
+                  app.step = 0;
+                  render();
+                } }, "✅ Continue to Dashboard"),
+                el("button", { className: "btn-secondary", onclick: () => {
+                  app.portal = "landing";
+                  app.step = 0;
+                  app.form = { name: "", phone: "", city: "", address: "", complaint: "", duration: "", meds: "", allergies: "", notes: "", images: [] };
+                  render();
+                } }, "← Back to Home")
+              );
+            } }, "✅ Complete Registration"),
+            el("button", { className: "btn-secondary", onclick: () => { regStep = 1; renderRegStep(); } }, "← Back")
+          );
+        }
+      }
+
+      renderRegStep();
+    }
+
+    container.appendChild(login);
+  } else {
+    // Patient Dashboard
+    const patient = app.currentPatient;
+    const dashboard = el("div", { className: "content" });
+    
+    dashboard.append(
+      el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "16px" } }, "📋 Your Information"),
+      el("div", { className: "card" },
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Name"),
+        el("p", { style: { fontSize: "16px", fontWeight: "600", marginBottom: "12px" } }, patient.name),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Phone"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.phone),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "City"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.city),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Address"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.address)
+      ),
+      el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "16px", marginTop: "16px" } }, "📋 Medical Details"),
+      el("div", { className: "card" },
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Chief Complaint"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.complaint),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Duration"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.duration),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Medicines"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.meds || "None"),
+        el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "6px" } }, "Allergies"),
+        el("p", { style: { fontSize: "14px", marginBottom: "12px" } }, patient.allergies || "None")
+      )
+    );
+
+    // Show prescriptions
+    const prescriptions = getPrescriptions().filter(rx => rx.patientPhone === patient.phone);
+    if (prescriptions.length > 0) {
+      dashboard.append(
+        el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "16px", marginTop: "16px" } }, "💊 Your Prescriptions"),
+        ...prescriptions.map((rx, i) => 
+          el("div", { className: "card" },
+            el("p", { style: { fontSize: "12px", color: C.primary, fontWeight: "700", marginBottom: "8px" } }, "Prescription " + (i + 1)),
+            el("p", { style: { fontSize: "14px", lineHeight: "1.6", marginBottom: "12px", whiteSpace: "pre-wrap" } }, rx.notes || "No notes"),
+            rx.files && rx.files.length > 0 ? el("div", { style: { marginTop: "8px" } },
+              ...rx.files.map((f, j) => el("img", { src: f, style: { width: "100%", maxWidth: "400px", borderRadius: "8px", marginBottom: "8px", border: "1px solid #D1FAE5" } }))
+            ) : null
+          )
+        )
+      );
+    } else {
+      dashboard.append(
+        el("div", { className: "warning", style: { marginTop: "16px" } }, "No prescriptions uploaded yet")
+      );
+    }
+
+    dashboard.append(
+      el("button", { className: "btn-secondary", style: { marginTop: "20px", marginBottom: "40px" }, onclick: () => { app.currentPatient = null; render(); } }, "← Logout")
+    );
+
+    container.appendChild(dashboard);
+  }
+
+  return container;
+}
+
+// ========== ADMIN PANEL ==========
+function renderAdminPanel() {
+  const container = el("div", { style: { flex: 1, display: "flex", flexDirection: "column" } });
+
+  if (app.step === 0) {
+    // Admin Login
+    const login = el("div", { className: "content", style: { display: "flex", flexDirection: "column", justifyContent: "center" } });
+    const passI = el("input", { type: "password", placeholder: "Enter admin password", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+    const errDiv = el("div", { className: "error" });
+
+    const loginBtn = el("button", { className: "btn-primary", onclick: () => {
+      if (passI.value === "Medistar@akola") {
+        app.step = 1;
+        render();
+      } else {
+        errDiv.textContent = "Incorrect password";
+      }
+    } }, "Login");
+
+    login.append(
+      el("div", { style: { fontSize: "40px", textAlign: "center", marginBottom: "20px" } }, "🔐"),
+      el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "20px" } }, "Admin Login"),
+      passI, errDiv, loginBtn,
+      el("button", { className: "btn-secondary", onclick: () => { app.portal = "landing"; app.step = 0; render(); } }, "← Back")
+    );
+    container.appendChild(login);
+  } else {
+    // Admin Dashboard
+    const dashboard = el("div", { className: "content" });
+    const patients = getPatients();
+
+    if (!app.selectedPatient) {
+      dashboard.append(
+        el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "16px" } }, "📋 Patient Records (" + patients.length + ")"),
+        ...patients.map(p => {
+          const rxCount = getPrescriptions().filter(rx => rx.patientPhone === p.phone).length;
+          return el("div", { className: "card", onclick: () => { app.selectedPatient = p; render(); }, style: { cursor: "pointer" } },
+            el("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+              el("div", {},
+                el("p", { style: { fontSize: "14px", fontWeight: "600", marginBottom: "4px" } }, p.name),
+                el("p", { style: { fontSize: "12px", color: C.muted } }, "📞 " + p.phone)
+              ),
+              el("div", { style: { textAlign: "right" } },
+                el("p", { style: { fontSize: "12px", color: C.primary, fontWeight: "700" } }, "💊 " + rxCount),
+                el("p", { style: { fontSize: "11px", color: C.muted } }, "prescriptions")
+              )
+            )
+          );
+        }),
+        el("button", { className: "btn-secondary", style: { marginTop: "20px", marginBottom: "40px" }, onclick: () => { app.step = 0; app.portal = "landing"; render(); } }, "← Logout")
+      );
+    } else {
+      // Patient Details & Prescription Upload
+      const patient = app.selectedPatient;
+      const prescriptions = getPrescriptions().filter(rx => rx.patientPhone === patient.phone);
+
+      const notesI = el("textarea", { placeholder: "Doctor's notes/advice", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "100px", fontFamily: "inherit", fontSize: "14px" } });
+      const fileInput = el("input", { type: "file", accept: "image/*", multiple: true, style: { display: "none" } });
+      const uploadBtn = el("button", { className: "btn-primary", onclick: () => fileInput.click() }, "📸 Select Images");
+
+      let selectedFiles = [];
+      fileInput.onchange = (e) => {
+        selectedFiles = Array.from(e.target.files);
+        uploadBtn.textContent = "📸 " + selectedFiles.length + " image(s) selected";
+      };
+
+      const saveBtn = el("button", { className: "btn-primary", onclick: async () => {
+        if (!notesI.value && selectedFiles.length === 0) {
+          alert("Enter notes or select images");
+          return;
+        }
+
+        const fileData = [];
+        for (let f of selectedFiles) {
+          const reader = new FileReader();
+          await new Promise(r => {
+            reader.onload = (e) => {
+              fileData.push(e.target.result);
+              r();
+            };
+            reader.readAsDataURL(f);
+          });
+        }
+
+        const prescription = {
+          id: "rx_" + Date.now(),
+          patientPhone: patient.phone,
+          patientName: patient.name,
+          notes: notesI.value,
+          files: fileData,
+          uploadedAt: new Date().toISOString()
+        };
+
+        const prescriptions = getPrescriptions();
+        prescriptions.push(prescription);
+        saveData("prescriptions", prescriptions);
+
+        alert("✅ Prescription uploaded!");
+        app.selectedPatient = null;
+        render();
+      } }, "💾 Save Prescription");
+
+      dashboard.append(
+        el("div", { style: { marginBottom: "16px" } },
+          el("p", { style: { fontSize: "12px", color: C.muted, fontWeight: "700", marginBottom: "4px" } }, "Patient"),
+          el("p", { style: { fontSize: "16px", fontWeight: "600" } }, patient.name),
+          el("p", { style: { fontSize: "12px", color: C.muted } }, patient.phone)
+        ),
+        el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "12px", marginTop: "16px" } }, "📝 Upload Prescription"),
+        el("div", { className: "input-field" },
+          el("label", {}, "Doctor's Notes/Advice"),
+          notesI
+        ),
+        el("div", { className: "input-field" },
+          el("label", {}, "Prescription Images"),
+          uploadBtn, fileInput
+        ),
+        saveBtn,
+        
+        prescriptions.length > 0 ? el("div", { style: { marginTop: "20px" } },
+          el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "12px" } }, "📋 Previous Prescriptions (" + prescriptions.length + ")"),
+          ...prescriptions.map((rx, i) => el("div", { className: "card" },
+            el("p", { style: { fontSize: "11px", color: C.muted } }, "Uploaded: " + new Date(rx.uploadedAt).toLocaleString("en-IN")),
+            el("p", { style: { fontSize: "13px", marginTop: "8px", whiteSpace: "pre-wrap", lineHeight: "1.6" } }, rx.notes || "No notes"),
+            rx.files && rx.files.length > 0 ? el("div", { style: { marginTop: "8px" } },
+              el("p", { style: { fontSize: "11px", color: C.primary, fontWeight: "700", marginBottom: "6px" } }, rx.files.length + " image(s)"),
+              ...rx.files.slice(0, 2).map(f => el("img", { src: f, style: { width: "100%", maxWidth: "300px", borderRadius: "6px", marginBottom: "6px", border: "1px solid #D1FAE5" } }))
+            ) : null
+          ))
+        ) : null,
+        
+        el("button", { className: "btn-secondary", style: { marginTop: "20px", marginBottom: "40px" }, onclick: () => { app.selectedPatient = null; render(); } }, "← Back")
+      );
+    }
+
+    container.appendChild(dashboard);
+  }
+
+  return container;
+}
+
+// ========== NURSING STAFF PANEL ==========
+function renderNursingPanel() {
+  const container = el("div", { style: { flex: 1, display: "flex", flexDirection: "column" } });
+
+  if (app.step === 0) {
+    // Nursing Login
+    const login = el("div", { className: "content", style: { display: "flex", flexDirection: "column", justifyContent: "center" } });
+    const pinI = el("input", { type: "password", placeholder: "Enter PIN", maxLength: "4", inputMode: "numeric", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+    const errDiv = el("div", { className: "error" });
+
+    const loginBtn = el("button", { className: "btn-primary", onclick: () => {
+      if (pinI.value === "5678") {
+        app.step = 1;
+        render();
+      } else {
+        errDiv.textContent = "Incorrect PIN";
+      }
+    } }, "Login");
+
+    login.append(
+      el("div", { style: { fontSize: "40px", textAlign: "center", marginBottom: "20px" } }, "👩‍⚕️"),
+      el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "20px" } }, "Nursing Staff"),
+      el("p", { style: { fontSize: "12px", color: C.muted, marginBottom: "16px" } }, "Enter your PIN to access the dashboard"),
+      pinI, errDiv, loginBtn,
+      el("button", { className: "btn-secondary", onclick: () => { app.portal = "landing"; app.step = 0; render(); } }, "← Back")
+    );
+    container.appendChild(login);
+  } else {
+    // Nursing Dashboard
+    const dashboard = el("div", { className: "content" });
+    const followups = getFollowups();
+    const pendingFollowups = followups.filter(f => !f.sent);
+
+    dashboard.append(
+      el("h2", { style: { fontSize: "18px", fontWeight: "700", marginBottom: "12px" } }, "📞 Follow-up Reminders"),
+      el("p", { style: { fontSize: "12px", color: C.muted, marginBottom: "16px" } }, "Pending: " + pendingFollowups.length)
+    );
+
+    if (pendingFollowups.length === 0) {
+      dashboard.append(el("div", { className: "warning" }, "No pending follow-ups"));
+    } else {
+      pendingFollowups.forEach(fu => {
+        const reminderCard = el("div", { className: "reminder-item" },
+          el("p", { style: { fontSize: "14px", fontWeight: "600", marginBottom: "4px" } }, fu.patientName),
+          el("p", { style: { fontSize: "12px", color: C.muted, marginBottom: "8px" } }, "📅 " + fu.scheduledDate + " at " + fu.scheduledTime),
+          fu.notes ? el("p", { style: { fontSize: "12px", marginBottom: "8px", fontStyle: "italic" } }, fu.notes) : null,
+          el("button", { className: "btn-primary", style: { width: "100%", marginBottom: "6px" }, onclick: () => {
+            const msg = `Hi ${fu.patientName}, this is a reminder about your follow-up appointment at Medistar Hospital on ${fu.scheduledDate} at ${fu.scheduledTime}. Please reach on time. Thank you!`;
+            const encodedMsg = encodeURIComponent(msg);
+            // Open WhatsApp with pre-filled message
+            window.open(`https://wa.me/?text=${encodedMsg}`, "_blank");
+            log("WhatsApp opened for patient:", fu.patientName);
+          } }, "💬 Send WhatsApp"),
+          el("button", { className: "btn-secondary", style: { width: "100%", fontSize: "13px" }, onclick: () => {
+            fu.sent = true;
+            fu.sentAt = new Date().toISOString();
+            saveFollowup(fu);
+            render();
+          } }, "✓ Mark as Sent")
+        );
+        dashboard.appendChild(reminderCard);
+      });
+    }
+
+    // Show completed follow-ups
+    const sentFollowups = followups.filter(f => f.sent);
+    if (sentFollowups.length > 0) {
+      dashboard.append(
+        el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "12px", marginTop: "20px" } }, "✓ Completed Reminders"),
+        ...sentFollowups.slice(-5).map(fu => el("div", { className: "reminder-item sent" },
+          el("p", { style: { fontSize: "12px", fontWeight: "600" } }, fu.patientName),
+          el("p", { style: { fontSize: "11px", color: C.muted } }, "Sent: " + new Date(fu.sentAt).toLocaleString("en-IN"))
+        ))
+      );
+    }
+
+    dashboard.append(
+      el("button", { className: "btn-secondary", style: { marginTop: "20px", marginBottom: "40px" }, onclick: () => { app.step = 0; app.portal = "landing"; render(); } }, "← Logout")
+    );
+
+    container.appendChild(dashboard);
+  }
+
+  return container;
+}
+
+// ========== MAIN RENDER ==========
+function render() {
+  const root = document.getElementById("root");
+  root.innerHTML = "";
+
+  const header = el("div", { className: "header" });
+  
+  if (app.portal === "landing") {
+    header.textContent = "Medistar Hospital OPD";
+    root.append(header, renderLanding());
+  } else if (app.portal === "patient") {
+    header.textContent = "🏥 Patient Portal";
+    root.append(header, renderPatientPortal());
+  } else if (app.portal === "admin") {
+    header.textContent = "🏥 Doctor / Admin Panel";
+    root.append(header, renderAdminPanel());
+  } else if (app.portal === "nursing") {
+    header.textContent = "👩‍⚕️ Nursing Staff";
+    root.append(header, renderNursingPanel());
+  }
+}
+
+// ========== REGISTRATION FORM (on landing, accessible from patient reg) ==========
+// This runs on first visit to show registration
+function showRegistration() {
+  const root = document.getElementById("root");
+  root.innerHTML = "";
+
+  const header = el("div", { className: "header" }, "New Patient Registration");
+  const content = el("div", { className: "content" });
+
+  const form = {
+    name: "", phone: "", city: "", address: "",
+    complaint: "", duration: "", meds: "", allergies: "", notes: "", images: []
+  };
+
+  let step = 1;
+
+  function renderStep() {
+    content.innerHTML = "";
+
+    if (step === 1) {
+      const nameI = el("input", { type: "text", placeholder: "Full Name", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const phoneI = el("input", { type: "tel", placeholder: "10-digit phone number", inputMode: "numeric", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const cityI = el("input", { type: "text", placeholder: "City", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const addressI = el("textarea", { placeholder: "Full Address", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "80px" } });
+
+      content.append(
+        el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "16px" } }, "Step 1/2: Personal Details"),
+        el("div", { className: "input-field" }, el("label", {}, "Full Name"), nameI),
+        el("div", { className: "input-field" }, el("label", {}, "Phone Number"), phoneI),
+        el("div", { className: "input-field" }, el("label", {}, "City"), cityI),
+        el("div", { className: "input-field" }, el("label", {}, "Address"), addressI),
+        el("button", { className: "btn-primary", onclick: () => {
+          if (!nameI.value || !phoneI.value || !cityI.value) {
+            alert("Please fill all fields");
+            return;
+          }
+          form.name = nameI.value;
+          form.phone = phoneI.value;
+          form.city = cityI.value;
+          form.address = addressI.value;
+          step = 2;
+          renderStep();
+        } }, "Next →"),
+        el("button", { className: "btn-secondary", onclick: () => { app.portal = "landing"; render(); } }, "← Back")
+      );
+    } else {
+      const complaintI = el("textarea", { placeholder: "What is your main complaint?", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "80px" } });
+      const durationI = el("input", { type: "text", placeholder: "Since when? (e.g., 3 days, 1 week)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const medsI = el("textarea", { placeholder: "Current medicines (if any)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "60px" } });
+      const allergiesI = el("input", { type: "text", placeholder: "Allergies (if any)", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px" } });
+      const notesI = el("textarea", { placeholder: "Any additional notes", style: { width: "100%", padding: "10px", marginBottom: "12px", border: "1.5px solid #E5E7EB", borderRadius: "8px", minHeight: "60px" } });
+      const fileInput = el("input", { type: "file", accept: "image/*", multiple: true, style: { display: "none" } });
+
+      let selectedFiles = [];
+      fileInput.onchange = (e) => {
+        selectedFiles = Array.from(e.target.files);
+        uploadBtn.textContent = "📸 " + selectedFiles.length + " image(s) selected";
+      };
+
+      const uploadBtn = el("button", { className: "btn-primary", onclick: () => fileInput.click(), style: { width: "100%" } }, "📸 Upload Images");
+
+      content.append(
+        el("h2", { style: { fontSize: "16px", fontWeight: "700", marginBottom: "16px" } }, "Step 2/2: Medical History"),
+        el("div", { className: "input-field" }, el("label", {}, "Chief Complaint"), complaintI),
+        el("div", { className: "input-field" }, el("label", {}, "Duration"), durationI),
+        el("div", { className: "input-field" }, el("label", {}, "Current Medicines"), medsI),
+        el("div", { className: "input-field" }, el("label", {}, "Allergies"), allergiesI),
+        el("div", { className: "input-field" }, el("label", {}, "Additional Notes"), notesI),
+        uploadBtn, fileInput,
+        el("button", { className: "btn-primary", onclick: async () => {
+          if (!complaintI.value) {
+            alert("Please enter your chief complaint");
+            return;
+          }
+
+          form.complaint = complaintI.value;
+          form.duration = durationI.value;
+          form.meds = medsI.value;
+          form.allergies = allergiesI.value;
+          form.notes = notesI.value;
+
+          // Convert files to base64
+          for (let f of selectedFiles) {
+            const reader = new FileReader();
+            await new Promise(r => {
+              reader.onload = (e) => {
+                form.images.push(e.target.result);
+                r();
+              };
+              reader.readAsDataURL(f);
+            });
+          }
+
+          // Save patient
+          const pin = generatePin();
+          const patient = { ...form, pin, timestamp: new Date().toISOString() };
+          savePatient(patient);
+
+          // Show success with PIN
+          alert("✅ Registration successful!\n\nYour PIN: " + pin + "\n\nSave this PIN to access your account later.");
+          
+          // Reset
+          app.portal = "landing";
+          app.form = { name: "", phone: "", city: "", address: "", complaint: "", duration: "", meds: "", allergies: "", notes: "", images: [] };
+          render();
+        } }, "✅ Submit Registration"),
+        el("button", { className: "btn-secondary", onclick: () => { step = 1; renderStep(); } }, "← Back")
+      );
+    }
+  }
+
+  renderStep();
+  root.append(header, content);
+}
+
+// ========== INITIAL RENDER ==========
+render();
+
+// Check if new registration needed
+const patients = getPatients();
+if (patients.length === 0) {
+  log("No patients found. Show registration option on landing.");
+}
+</script>
+</body>
+</html>
